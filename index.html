@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Backwards</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Backwards">
+<meta name="theme-color" content="#F2F4F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1117" media="(prefers-color-scheme: dark)">
+<link id="icon" rel="apple-touch-icon" href="">
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#F2F4F8;--surface:#FFFFFF;--ink:#101828;--muted:#5B6475;--line:#D5DAE3;
+  --accent:#3B3BFF;--accent-ink:#FFFFFF;--wave:#AEB6C6;--rec:#D92D4B;
+  box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0E1117;--surface:#171B24;--ink:#E8ECF4;--muted:#98A1B3;--line:#2A3040;
+    --accent:#8F9BFF;--accent-ink:#0E1117;--wave:#3A4256;--rec:#FF6B83;color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0E1117;--surface:#171B24;--ink:#E8ECF4;--muted:#98A1B3;--line:#2A3040;
+  --accent:#8F9BFF;--accent-ink:#0E1117;--wave:#3A4256;--rec:#FF6B83;color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;background:var(--bg);color:var(--ink);font-family:"Familjen Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.45}
+main{max-width:560px;margin:0 auto;padding:28px 20px 40px}
+h1{font-size:2.4rem;line-height:1;margin:0 0 8px;font-weight:700;letter-spacing:-.02em}
+.lede{margin:0 0 24px;color:var(--muted);font-size:1.05rem;max-width:44ch}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px}
+canvas{display:block;width:100%;height:140px}
+.readout{display:flex;justify-content:space-between;margin-top:10px;font-size:.95rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.controls{display:grid;gap:10px;margin-top:16px}
+button{font:inherit;touch-action:manipulation;-webkit-user-select:none;user-select:none;font-weight:700;min-height:52px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;padding:0 18px}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.rec{background:var(--rec);color:#fff;border-color:var(--rec)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.msg{min-height:1.4em;margin:14px 0 0;color:var(--muted);font-size:.95rem}
+</style>
+</head>
+<body>
+<main>
+  <h1>Backwards</h1>
+  <p class="lede">Record up to a minute of audio, then play it back in reverse.</p>
+
+  <div class="panel">
+    <canvas id="wave" aria-label="Waveform of your recording" role="img"></canvas>
+    <div class="readout"><span id="time">0:00</span><span id="total">1:00 max</span></div>
+  </div>
+
+  <div class="controls">
+    <button id="recBtn" class="rec">Record</button>
+    <div class="row">
+      <button id="revBtn" class="primary" disabled>Play backwards</button>
+      <button id="fwdBtn" disabled>Play forwards</button>
+    </div>
+  </div>
+  <p class="msg" id="msg" aria-live="polite"></p>
+</main>
+
+<script>
+(function(){
+  var MAX = 60, N = 240;
+  var ctx, stream, rec, chunks = [], buf = null, rev = null, src = null;
+  var peaks = new Array(N).fill(0), analyser, startT = 0, raf = 0, playStart = 0;
+  var state = 'idle', dir = 'rev';
+
+  var $ = function(id){ return document.getElementById(id); };
+  var canvas = $('wave'), g = canvas.getContext('2d');
+  var recBtn = $('recBtn'), revBtn = $('revBtn'), fwdBtn = $('fwdBtn');
+
+  function fmt(s){ s = Math.max(0, Math.floor(s)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); }
+  function setMsg(t){ $('msg').textContent = t || ''; }
+
+  function setState(s){
+    state = s;
+    recBtn.textContent = s === 'recording' ? 'Stop recording' : (buf ? 'Record again' : 'Record');
+    recBtn.disabled = s === 'processing' || s === 'playing';
+    var canPlay = (s === 'ready' || s === 'playing');
+    revBtn.disabled = !canPlay; fwdBtn.disabled = !canPlay;
+    revBtn.textContent = (s === 'playing' && dir === 'rev') ? 'Stop' : 'Play backwards';
+    fwdBtn.textContent = (s === 'playing' && dir === 'fwd') ? 'Stop' : 'Play forwards';
+    if (s === 'idle' && !buf){ $('time').textContent = '0:00'; $('total').textContent = '1:00 max'; }
+    if (s === 'ready'){ $('time').textContent = '0:00'; $('total').textContent = fmt(buf.duration); }
+  }
+
+  function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+  function draw(f, d){
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.round(w*dpr)){ canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr); }
+    g.setTransform(dpr,0,0,dpr,0,0);
+    g.clearRect(0,0,w,h);
+    var slot = w / N, bw = Math.max(1.5, slot*0.6), mid = h/2;
+    var wave = css('--wave'), accent = css('--accent'), ink = css('--ink'), recC = css('--rec');
+    for (var i = 0; i < N; i++){
+      var p = (i + 0.5) / N, played = false;
+      if (d === 'fwd') played = p <= f;
+      if (d === 'rev') played = p >= 1 - f;
+      var bh = Math.max(3, Math.min(1, peaks[i] || 0) * (h - 12));
+      g.fillStyle = state === 'recording' ? (peaks[i] ? recC : wave) : (played ? (d === 'rev' ? accent : ink) : wave);
+      g.fillRect(i*slot + (slot-bw)/2, mid - bh/2, bw, bh);
+    }
+    if (d){
+      var x = (d === 'rev' ? 1 - f : f) * w;
+      g.fillStyle = d === 'rev' ? accent : ink;
+      g.fillRect(Math.min(w-2, Math.max(0, x-1)), 0, 2, h);
+    }
+  }
+
+  function computePeaks(b){
+    var data = b.getChannelData(0), block = Math.max(1, Math.floor(data.length / N));
+    var out = [], max = 0.0001;
+    for (var i = 0; i < N; i++){
+      var m = 0;
+      for (var j = i*block; j < Math.min(data.length, (i+1)*block); j += 8){
+        var v = Math.abs(data[j]); if (v > m) m = v;
+      }
+      out.push(m); if (m > max) max = m;
+    }
+    return out.map(function(v){ return v / max; });
+  }
+
+  function tick(){
+    if (state !== 'recording') return;
+    var el = (performance.now() - startT) / 1000;
+    var arr = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(arr);
+    var lvl = 0;
+    for (var i = 0; i < arr.length; i++){ var v = Math.abs(arr[i] - 128) / 128; if (v > lvl) lvl = v; }
+    var idx = Math.min(N-1, Math.floor(el / MAX * N));
+    peaks[idx] = Math.max(peaks[idx] || 0, Math.min(1, lvl * 1.6), 0.04);
+    $('time').textContent = fmt(el);
+    $('total').textContent = '1:00 max';
+    draw(0, null);
+    if (el >= MAX){ stopRec(); return; }
+    raf = requestAnimationFrame(tick);
+  }
+
+  var keep = null;
+  function setSession(t){ try{ if (navigator.audioSession) navigator.audioSession.type = t; }catch(e){} }
+  function silentWav(){
+    var n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+    function s(o, t){ for (var i = 0; i < t.length; i++) b[o+i] = t.charCodeAt(i); }
+    s(0,'RIFF'); v.setUint32(4, 36+n, true); s(8,'WAVE'); s(12,'fmt ');
+    v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+    v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true);
+    s(36,'data'); v.setUint32(40,n,true);
+    for (var i = 44; i < b.length; i++) b[i] = 128;
+    var bin = ''; for (var j = 0; j < b.length; j++) bin += String.fromCharCode(b[j]);
+    return 'data:audio/wav;base64,' + btoa(bin);
+  }
+  function startKeep(){
+    if (navigator.audioSession) return;
+    if (!keep){ keep = new Audio(silentWav()); keep.loop = true; }
+    keep.play().catch(function(){});
+  }
+  function stopKeep(){ if (keep) keep.pause(); }
+  function unlockAudio(){
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state !== 'running') ctx.resume();
+  }
+
+  async function startRec(){
+    stopPlay();
+    stopKeep();
+    unlockAudio();
+    setSession('play-and-record');
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }catch(e){
+      setMsg('Microphone access is blocked. Allow it for this page, then try again.');
+      return;
+    }
+    setMsg('');
+    await ctx.resume();
+    var node = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser(); analyser.fftSize = 1024; node.connect(analyser);
+    chunks = []; peaks = new Array(N).fill(0); buf = null; rev = null;
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = finish;
+    rec.start();
+    startT = performance.now();
+    setState('recording');
+    tick();
+  }
+
+  function stopRec(){
+    cancelAnimationFrame(raf);
+    if (rec && rec.state !== 'inactive') rec.stop();
+  }
+
+  async function finish(){
+    stream.getTracks().forEach(function(t){ t.stop(); });
+    setState('processing');
+    try{
+      var ab = await new Blob(chunks, { type: rec.mimeType }).arrayBuffer();
+      buf = await ctx.decodeAudioData(ab);
+    }catch(e){
+      buf = null;
+      setMsg('That recording couldn’t be read. Record again.');
+      setState('idle'); draw(0, null); return;
+    }
+    rev = ctx.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+    for (var c = 0; c < buf.numberOfChannels; c++){
+      var d = buf.getChannelData(c).slice();
+      d.reverse();
+      rev.copyToChannel(d, c);
+    }
+    peaks = computePeaks(buf);
+    setState('ready');
+    draw(0, null);
+  }
+
+  function stopPlay(){
+    cancelAnimationFrame(raf);
+    if (src){ var s = src; src = null; s.onended = null; try{ s.stop(); }catch(e){} }
+    stopKeep();
+    if (state === 'playing'){ setState('ready'); draw(0, null); }
+  }
+
+  function play(d){
+    if (state === 'playing' && dir === d){ stopPlay(); return; }
+    stopPlay();
+    dir = d;
+    var s = ctx.createBufferSource();
+    s.buffer = d === 'rev' ? rev : buf;
+    s.connect(ctx.destination);
+    s.onended = function(){
+      if (src === s){ src = null; stopKeep(); cancelAnimationFrame(raf); setState('ready'); draw(0, null); }
+    };
+    src = s;
+    setSession('playback');
+    startKeep();
+    ctx.resume();
+    playStart = ctx.currentTime;
+    s.start();
+    setState('playing');
+    (function loop(){
+      if (src !== s) return;
+      var f = Math.min(1, (ctx.currentTime - playStart) / buf.duration);
+      $('time').textContent = fmt(f * buf.duration);
+      draw(f, d);
+      raf = requestAnimationFrame(loop);
+    })();
+  }
+
+  recBtn.addEventListener('click', function(){ state === 'recording' ? stopRec() : startRec(); });
+  revBtn.addEventListener('click', function(){ play('rev'); });
+  fwdBtn.addEventListener('click', function(){ play('fwd'); });
+  window.addEventListener('resize', function(){ if (state !== 'playing') draw(0, null); });
+
+  if (!navigator.mediaDevices || !window.MediaRecorder){
+    setMsg('This browser can’t record audio. Try a recent Chrome, Safari, or Firefox.');
+    recBtn.disabled = true;
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden) return;
+    if (state === 'recording') stopRec();
+    else if (state === 'playing') stopPlay();
+  });
+
+  (function(){
+    var c = document.createElement('canvas'); c.width = c.height = 180;
+    var x = c.getContext('2d');
+    x.fillStyle = '#3B3BFF'; x.fillRect(0, 0, 180, 180);
+    x.fillStyle = '#FFFFFF';
+    [40, 80, 120, 70, 100, 50].forEach(function(h, i){ x.fillRect(22 + i*24, 90 - h/2, 14, h); });
+    document.getElementById('icon').href = c.toDataURL('image/png');
+  })();
+
+  setState('idle');
+  draw(0, null);
+})();
+</script>
+</body>
+</html>
