@@ -51,6 +51,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 #rec{background:var(--rec);border-color:var(--rec);color:#fff}
 #rec.stop{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 #rev{border-color:var(--rev)}
+#reset.arm{background:var(--rec);border-color:var(--rec);color:#fff}
 h2{font:500 20px "Space Grotesk",system-ui,sans-serif;margin:32px 0 6px}
 .note{color:var(--mute);font-size:14px;margin:0}
 .err{color:var(--rec);font-weight:600;min-height:1.5em;margin-top:12px}
@@ -80,6 +81,7 @@ h2{font:500 20px "Space Grotesk",system-ui,sans-serif;margin:32px 0 6px}
       <button id="play" disabled>▶ Play</button>
       <button id="rev" disabled>◀ Backwards</button>
       <button id="halt" disabled>■ Stop</button>
+      <button id="reset" disabled>↺ Reset</button>
     </div>
     <div class="err" id="err" role="status"></div>
   </section>
@@ -102,6 +104,7 @@ let ctx, stream, recorder, chunks = [], analyser, liveData;
 let fwd = null, bwd = null;
 let fwdBlob = null, bwdBlob = null, fwdUrl = '', bwdUrl = '', stamp = '';
 const player = $('player');
+let gen = 0;
 let mode = 'idle', t0 = 0, playDir = 'f', raf = 0;
 
 const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
@@ -129,6 +132,7 @@ function updateButtons() {
   $('play').disabled = $('rev').disabled = !has || busy;
   $('dlf').disabled = $('dlr').disabled = !has || busy;
   $('halt').disabled = mode !== 'play';
+  $('reset').disabled = !has && !busy;
   $('rec').textContent = busy ? '■ Stop recording' : (has ? '● Record again' : '● Record');
   $('rec').classList.toggle('stop', busy);
 }
@@ -148,7 +152,8 @@ async function startRec() {
   chunks = [];
   recorder = new MediaRecorder(stream);
   recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
-  recorder.onstop = finishRec;
+  const myGen = gen;
+  recorder.onstop = () => finishRec(myGen);
   recorder.start(250);
   mode = 'rec'; t0 = performance.now();
   $('empty').hidden = true;
@@ -183,10 +188,12 @@ function stopRec() {
   stream.getTracks().forEach(t => t.stop());
 }
 
-async function finishRec() {
+async function finishRec(myGen) {
+  if (myGen !== gen) return; // reset while recording: discard
   try {
     const blob = new Blob(chunks, { type: recorder.mimeType });
     const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    if (myGen !== gen) return;
     const len = Math.min(buf.length, Math.floor(MAX * buf.sampleRate));
     fwd = ctx.createBuffer(buf.numberOfChannels, len, buf.sampleRate);
     bwd = ctx.createBuffer(buf.numberOfChannels, len, buf.sampleRate);
@@ -300,6 +307,28 @@ async function save(blob, url, label) {
   const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
 }
+
+let armTimer = 0;
+function disarm() { clearTimeout(armTimer); armTimer = 0; $('reset').classList.remove('arm'); $('reset').textContent = '↺ Reset'; }
+function doReset() {
+  disarm(); gen++;
+  if (mode === 'rec') stopRec();
+  stopPlay();
+  player.removeAttribute('src'); player.load();
+  if (fwdUrl) URL.revokeObjectURL(fwdUrl);
+  if (bwdUrl) URL.revokeObjectURL(bwdUrl);
+  fwd = bwd = fwdBlob = bwdBlob = null; fwdUrl = bwdUrl = ''; chunks = [];
+  mode = 'idle'; playDir = 'f';
+  $('t').textContent = fmt(0); $('capbar').style.width = '0';
+  $('empty').hidden = false; err('');
+  setStatus('Ready', false); updateButtons(); drawWave(-1);
+}
+$('reset').onclick = () => {
+  // Two taps so a recording isn't lost by accident.
+  if (armTimer) { doReset(); return; }
+  $('reset').classList.add('arm'); $('reset').textContent = '↺ Tap again to clear';
+  armTimer = setTimeout(disarm, 3000);
+};
 
 $('rec').onclick = () => mode === 'rec' ? stopRec() : startRec();
 $('play').onclick = () => play('f');
