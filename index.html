@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Backwards Recorder</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Backwards">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f4f2ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161c" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-512.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly studio tool, calm and precise
+   IDEA: a tape deck – one reel of sound you can run forward or backward
+   PICTURE: the waveform itself, large, with a moving playhead
+   COLOUR and TYPE: deep ink ground, record red accent, tape-cream waveform; Space Grotesk + Inter
+   LAYOUT: one centred column: title, deck (timer + waveform), transport, export */
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ee,#14161c);--panel:light-dark(#ffffff,#1d2029);--ink:light-dark(#17181c,#eceae4);--mute:light-dark(#62656e,#9a9ca5);--line:light-dark(#dedad2,#2c303b);--wave:light-dark(#2b3a67,#e9dcc0);--rev:light-dark(#1d8a7a,#5fd1bd);--rec:#e2382f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+html{-webkit-text-size-adjust:100%}
+body{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+main{max-width:860px;margin:0 auto;padding:calc(clamp(24px,5vw,56px) + env(safe-area-inset-top)) calc(max(5vw,16px) + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(max(5vw,16px) + env(safe-area-inset-left))}
+h1{font:700 clamp(30px,5vw,44px)/1.05 "Space Grotesk",system-ui,sans-serif;margin:0 0 8px;text-wrap:balance}
+p.lede{color:var(--mute);margin:0 0 28px;max-width:60ch}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.deck{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 10px 30px rgb(0 0 0/.08)}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.time{font:700 clamp(34px,7vw,52px)/1 "Space Grotesk",monospace;font-variant-numeric:tabular-nums}
+.time small{font-size:.4em;color:var(--mute);font-weight:500}
+.status{display:flex;align-items:center;gap:8px;color:var(--mute);font-weight:600}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--line)}
+.dot.on{background:var(--rec);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.fig{position:relative;height:clamp(160px,30vw,240px);border-radius:12px;background:light-dark(#f7f5f0,#171920);overflow:hidden}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);text-align:center;padding:16px}
+.cap{height:6px;border-radius:3px;background:var(--line);margin-top:12px;overflow:hidden}
+.cap i{display:block;height:100%;width:0;background:var(--rec)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+button{font:600 16px Inter,system-ui,sans-serif;min-height:48px;padding:0 20px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:hover:not(:disabled){border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--rev);outline-offset:2px}
+button:disabled{opacity:.4;cursor:not-allowed}
+#rec{background:var(--rec);border-color:var(--rec);color:#fff}
+#rec.stop{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+#rev{border-color:var(--rev)}
+h2{font:500 20px "Space Grotesk",system-ui,sans-serif;margin:32px 0 6px}
+.note{color:var(--mute);font-size:14px;margin:0}
+.err{color:var(--rec);font-weight:600;min-height:1.5em;margin-top:12px}
+.empty[hidden]{display:none}
+#probe{position:absolute;width:0;height:0;overflow:hidden}
+@media(max-width:600px){button{flex:1 1 140px;justify-content:center;padding:0 12px;white-space:nowrap}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Record it. Play it backwards.</h1>
+  <p class="lede">Capture up to two minutes from your microphone, listen forward or in reverse, and save either version as a WAV file. Everything stays in your browser.</p>
+
+  <section class="deck" aria-label="Recorder">
+    <div class="top">
+      <div class="time"><span id="t">0:00.0</span> <small>/ 2:00</small></div>
+      <div class="status"><span class="dot" id="dot"></span><span id="st">Ready</span></div>
+    </div>
+    <div class="fig">
+      <canvas id="cv"></canvas>
+      <div class="empty" id="empty">Press Record and allow microphone access to begin.</div>
+    </div>
+    <div class="cap" aria-hidden="true"><i id="capbar"></i></div>
+
+    <div class="row">
+      <button id="rec">● Record</button>
+      <button id="play" disabled>▶ Play</button>
+      <button id="rev" disabled>◀ Backwards</button>
+      <button id="halt" disabled>■ Stop</button>
+    </div>
+    <div class="err" id="err" role="status"></div>
+  </section>
+
+  <h2>Save or share</h2>
+  <p class="note">Creates a standard WAV file. On iPhone this opens the Share sheet, where you can choose Save to Files, AirDrop, Messages and more.</p>
+  <div class="row">
+    <button id="dlf" disabled>⤴ Save forward</button>
+    <button id="dlr" disabled>⤴ Save reversed</button>
+  </div>
+  <audio id="player" playsinline preload="auto" hidden></audio>
+</main>
+
+<script>
+{
+const MAX = 120;
+const $ = id => document.getElementById(id);
+const cv = $('cv'), g = cv.getContext('2d');
+let ctx, stream, recorder, chunks = [], analyser, liveData;
+let fwd = null, bwd = null;
+let fwdBlob = null, bwdBlob = null, fwdUrl = '', bwdUrl = '', stamp = '';
+const player = $('player');
+let mode = 'idle', t0 = 0, playDir = 'f', raf = 0;
+
+const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
+// Canvas can't read light-dark() tokens, so resolve them to real colours through a hidden element.
+const probe = document.createElement('i'); probe.id = 'probe'; document.body.appendChild(probe);
+const css = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
+const setStatus = (txt, on) => { $('st').textContent = txt; $('dot').classList.toggle('on', !!on); };
+const err = m => { $('err').textContent = m || ''; };
+
+function sizeCanvas() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = r.width * d; cv.height = r.height * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  if (mode !== 'rec') drawWave(playhead());
+}
+const ro = new ResizeObserver(sizeCanvas); ro.observe(cv);
+
+function ensureCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+}
+
+function updateButtons() {
+  const has = !!fwd, busy = mode === 'rec';
+  $('play').disabled = $('rev').disabled = !has || busy;
+  $('dlf').disabled = $('dlr').disabled = !has || busy;
+  $('halt').disabled = mode !== 'play';
+  $('rec').textContent = busy ? '■ Stop recording' : (has ? '● Record again' : '● Record');
+  $('rec').classList.toggle('stop', busy);
+}
+
+async function startRec() {
+  err(''); stopPlay(); ensureCtx();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+  } catch (e) {
+    err('Microphone unavailable: ' + (e.message || e.name) + '. Check browser permissions and try again.');
+    return;
+  }
+  const srcNode = ctx.createMediaStreamSource(stream);
+  analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
+  liveData = new Float32Array(analyser.fftSize);
+  srcNode.connect(analyser);
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+  recorder.onstop = finishRec;
+  recorder.start(250);
+  mode = 'rec'; t0 = performance.now();
+  $('empty').hidden = true;
+  setStatus('Recording', true); updateButtons();
+  tickRec();
+}
+
+function tickRec() {
+  if (mode !== 'rec') return;
+  const s = (performance.now() - t0) / 1000;
+  $('t').textContent = fmt(Math.min(s, MAX));
+  $('capbar').style.width = Math.min(100, s / MAX * 100) + '%';
+  analyser.getFloatTimeDomainData(liveData);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = css('--rec'); g.lineWidth = 2; g.beginPath();
+  for (let i = 0; i < liveData.length; i++) {
+    const x = i / (liveData.length - 1) * w, y = h / 2 + liveData[i] * h * 0.45;
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+  if (s >= MAX) { stopRec(); return; }
+  raf = requestAnimationFrame(tickRec);
+}
+
+function stopRec() {
+  if (mode !== 'rec') return;
+  cancelAnimationFrame(raf);
+  mode = 'idle';
+  setStatus('Processing…', false);
+  recorder.stop();
+  stream.getTracks().forEach(t => t.stop());
+}
+
+async function finishRec() {
+  try {
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const len = Math.min(buf.length, Math.floor(MAX * buf.sampleRate));
+    fwd = ctx.createBuffer(buf.numberOfChannels, len, buf.sampleRate);
+    bwd = ctx.createBuffer(buf.numberOfChannels, len, buf.sampleRate);
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const s = buf.getChannelData(c).subarray(0, len);
+      fwd.copyToChannel(s, c);
+      bwd.copyToChannel(Float32Array.from(s).reverse(), c);
+    }
+    // Ready-made WAV files: used for playback (an <audio> element is not muted by the iPhone silent switch)
+    // and for sharing (iOS needs the file ready at the moment of the tap).
+    if (fwdUrl) URL.revokeObjectURL(fwdUrl);
+    if (bwdUrl) URL.revokeObjectURL(bwdUrl);
+    fwdBlob = toWav(fwd); bwdBlob = toWav(bwd);
+    fwdUrl = URL.createObjectURL(fwdBlob); bwdUrl = URL.createObjectURL(bwdBlob);
+    const d = new Date(), pad = x => String(x).padStart(2, '0');
+    stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+    $('t').textContent = fmt(fwd.duration);
+    $('capbar').style.width = Math.min(100, fwd.duration / MAX * 100) + '%';
+    setStatus('Recorded ' + fmt(fwd.duration), false);
+  } catch (e) {
+    err('Could not process the recording: ' + (e.message || e.name));
+    setStatus('Ready', false);
+  }
+  updateButtons(); drawWave(-1);
+}
+
+function endPlay() {
+  cancelAnimationFrame(raf);
+  if (mode === 'play') { mode = 'idle'; setStatus('Recorded ' + fmt(fwd.duration)); updateButtons(); drawWave(-1); $('t').textContent = fmt(fwd.duration); }
+}
+player.addEventListener('ended', endPlay);
+
+async function play(dir) {
+  if (!fwd) return;
+  stopPlay();
+  playDir = dir;
+  player.src = dir === 'f' ? fwdUrl : bwdUrl;
+  player.currentTime = 0;
+  mode = 'play';
+  setStatus(dir === 'f' ? 'Playing forward' : 'Playing backwards', false);
+  updateButtons(); tickPlay();
+  try { await player.play(); }
+  catch (e) { err('Playback was blocked: ' + (e.message || e.name)); endPlay(); }
+}
+
+function stopPlay() {
+  player.pause();
+  endPlay();
+}
+
+function playhead() { return mode === 'play' ? Math.min(1, (player.currentTime || 0) / fwd.duration) : -1; }
+
+function tickPlay() {
+  if (mode !== 'play') return;
+  const p = playhead();
+  $('t').textContent = fmt(p * fwd.duration);
+  drawWave(p);
+  raf = requestAnimationFrame(tickPlay);
+}
+
+function drawWave(p) {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  g.clearRect(0, 0, w, h);
+  if (!fwd) return;
+  const buf = playDir === 'b' && p >= 0 ? bwd : fwd;
+  const data = buf.getChannelData(0), cols = Math.max(1, Math.floor(w / 3)), step = Math.floor(data.length / cols) || 1;
+  const base = playDir === 'b' && p >= 0 ? css('--rev') : css('--wave');
+  for (let i = 0; i < cols; i++) {
+    let mx = 0;
+    for (let j = i * step, e = Math.min(data.length, j + step); j < e; j += 4) { const v = Math.abs(data[j]); if (v > mx) mx = v; }
+    const bh = Math.max(2, mx * h * 0.9), x = i * 3;
+    g.globalAlpha = p >= 0 && i / cols > p ? 0.35 : 1;
+    g.fillStyle = base;
+    g.fillRect(x, (h - bh) / 2, 2, bh);
+  }
+  g.globalAlpha = 1;
+  if (p >= 0) { g.fillStyle = css('--rec'); g.fillRect(p * w - 1, 0, 2, h); }
+}
+
+function toWav(buf) {
+  const ch = buf.numberOfChannels, sr = buf.sampleRate, n = buf.length;
+  const dv = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, ch, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * ch * 2, true); dv.setUint16(32, ch * 2, true); dv.setUint16(34, 16, true);
+  str(36, 'data'); dv.setUint32(40, n * ch * 2, true);
+  const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    const s = Math.max(-1, Math.min(1, chans[c][i]));
+    dv.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2;
+  }
+  return new Blob([dv], { type: 'audio/wav' });
+}
+
+async function save(blob, url, label) {
+  err('');
+  const name = `recording-${label}-${stamp}.wav`;
+  // iPhone/iPad: the Share sheet (Save to Files, AirDrop, Messages…). Must run straight from the tap.
+  try {
+    const file = new File([blob], name, { type: 'audio/wav' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return; // closed the Share sheet
+  }
+  // Desktop browsers: a normal download.
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+$('rec').onclick = () => mode === 'rec' ? stopRec() : startRec();
+$('play').onclick = () => play('f');
+$('rev').onclick = () => play('b');
+$('halt').onclick = stopPlay;
+$('dlf').onclick = () => save(fwdBlob, fwdUrl, 'forward');
+$('dlr').onclick = () => save(bwdBlob, bwdUrl, 'reversed');
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'BUTTON' || e.repeat) return;
+  if (e.code === 'Space') { e.preventDefault(); mode === 'play' ? stopPlay() : mode === 'rec' ? stopRec() : fwd && play('f'); }
+});
+
+if (!window.isSecureContext) err('The microphone only works over HTTPS. Open this page from its https:// GitHub Pages address.');
+else if (!navigator.mediaDevices || !window.MediaRecorder) err('This browser does not support microphone recording. Update to a current iOS, or try Chrome, Edge, Firefox or Safari.');
+updateButtons();
+}
+</script>
+</body>
+</html>
